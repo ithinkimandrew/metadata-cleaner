@@ -1,0 +1,53 @@
+# ---------------------------------------------------------------
+# Personal / machine-specific (never commit)
+# ---------------------------------------------------------------
+# User settings saved by the app (recreated from defaults if missing)
+config.json
+.config-*.tmp
+
+# Backups the app creates when "Keep a backup copy" is enabled
+*.bak
+
+# Local environment / secrets
+.env
+.env.*
+*.local
+*.log
+
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Atomic-write temp files from the cleaner
+*.tmp
+~$*
+
+# ---------------------------------------------------------------
+# Test / scratch files
+# ---------------------------------------------------------------
+scratch/
+test_files/
+samples/
+
+# ---------------------------------------------------------------
+# Editors / OS
+# ---------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
