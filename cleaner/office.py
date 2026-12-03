@@ -20,7 +20,7 @@ import zipfile
 from urllib.parse import unquote
 
 from .base import CleanOptions, SkipFile, ValidationError, atomic_replace_with, atomic_write_bytes, read_bytes
-from .media_and_other import strip_image_bytes
+from .media_and_other import clean_image_bytes
 
 OOXML_EXTS = {".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm", ".dotx", ".xltx", ".potx",
               ".dotm", ".xltm", ".potm", ".ppsx", ".ppsm", ".xlam", ".vsdx"}
@@ -143,7 +143,7 @@ _OOXML_REMOVE_RULES: list[tuple[re.Pattern, str]] = [
 ]
 
 
-def _ooxml_plan_removals(names: list[str], options: CleanOptions) -> tuple[set[str], list[str]]:
+def _ooxml_plan_removals(names: list[str]) -> tuple[set[str], list[str]]:
     lower = {_norm(unquote(n)): n for n in names}
     to_remove: set[str] = set()
     labels: list[str] = []
@@ -463,23 +463,14 @@ def _validate_zip_bytes(new: bytes, expected_names: list[str], xml_parts: set[st
 
 
 def _clean_embedded_media(name: str, data: bytes) -> tuple[bytes, bool]:
-    ext = posixpath.splitext(name)[1].lower()
+    """Strip metadata from an embedded image; never fails (returns original on any problem)."""
     try:
-        try:
-            from .media_and_other import clean_image_bytes  # type: ignore[attr-defined]
-        except ImportError:
-            clean_image_bytes = None
-        if clean_image_bytes is not None:
-            new, removed = clean_image_bytes(data, ext)
-            if new and removed and new != data:
-                return new, True
-            return data, False
-        res = strip_image_bytes(data)
-    except Exception:
+        new, removed = clean_image_bytes(data, posixpath.splitext(name)[1])
+    except Exception:  # noqa: BLE001 - a bad embedded image must not abort the document
         return data, False
-    if res is None or not res[1]:
-        return data, False
-    return res[0], True
+    if new and removed and new != data:
+        return new, True
+    return data, False
 
 
 _MEDIA_DIRS = ("word/media/", "xl/media/", "ppt/media/", "pictures/", "media/")
@@ -497,7 +488,7 @@ def clean_ooxml(path: str, options: CleanOptions, data: bytes | None = None) -> 
         lower = {n.lower(): n for n in names}
         if "[content_types].xml" not in lower:
             raise SkipFile("missing [Content_Types].xml (not an OOXML package)")
-        to_remove, labels = _ooxml_plan_removals(names, options)
+        to_remove, labels = _ooxml_plan_removals(names)
         if options.deep_clean_ai and "xl/metadata.xml" in lower:
             meta_name = lower["xl/metadata.xml"]
             meta = z.read(meta_name)
@@ -789,8 +780,5 @@ def clean_office(path: str, options: CleanOptions) -> list[str]:
 
 
 def _dedupe(items: list[str]) -> list[str]:
-    out: list[str] = []
-    for it in items:
-        if it not in out:
-            out.append(it)
-    return out
+    """Drop repeated labels, keeping first-seen order."""
+    return list(dict.fromkeys(items))

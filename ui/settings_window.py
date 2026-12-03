@@ -218,7 +218,7 @@ class SettingsWindow:
 
             installed = context_menu.is_context_menu_installed()
             current = installed and context_menu.is_context_menu_current()
-        except Exception:
+        except OSError:
             installed = current = False
         if installed and current:
             self.menu_status.configure(text="●  Installed", style="Ok.TLabel")
@@ -239,7 +239,7 @@ class SettingsWindow:
                 context_menu.uninstall_context_menu()
             else:
                 context_menu.install_context_menu()
-        except Exception as exc:
+        except OSError as exc:
             theme.show_error("Right-click menu", f"Could not update the right-click menu:\n{exc}", self.win)
         self._refresh_menu_status()
 
@@ -263,10 +263,7 @@ class SettingsWindow:
         saved = config.load_config()
         self.close()
         if self.on_saved:
-            try:
-                self.on_saved(saved)
-            except Exception:
-                pass
+            self.on_saved(saved)  # errors surface via Tk's report_callback_exception
 
     def close(self) -> None:
         try:

@@ -323,10 +323,6 @@ def neutral_file_times() -> FileTimes:
     return FileTimes(None, ns, ns)
 
 
-def reset_file_times(path: str) -> bool:
-    return set_file_times(path, neutral_file_times())
-
-
 # --------------------------------------------------------------------------
 # Attributes (read-only etc.)
 # --------------------------------------------------------------------------

@@ -52,17 +52,12 @@ def _is_sig_dict(d) -> bool:
 
 
 def _is_signed(reader) -> bool:
+    """True if any form field or annotation carries a digital signature."""
     try:
         root = reader.trailer["/Root"].get_object()
         af = root.get("/AcroForm")
         if af is not None:
-            af = af.get_object()
-            if int(af.get("/SigFlags", 0)) & 1:
-                for f in af.get("/Fields", []) or []:
-                    f = f.get_object()
-                    if _is_sig_dict(f):
-                        return True
-            for f in af.get("/Fields", []) or []:
+            for f in af.get_object().get("/Fields", []) or []:
                 f = f.get_object()
                 if _is_sig_dict(f):
                     return True
@@ -115,9 +110,8 @@ def clean_pdf(path: str, options: CleanOptions) -> list[str]:
     if PdfReader is None:
         raise SkipFile("pypdf not installed")
     data = read_bytes(path)
-    if not data.lstrip()[:5].startswith(b"%PDF"):
-        if b"%PDF-" not in data[:1024]:
-            raise SkipFile("not a PDF file")
+    if b"%PDF-" not in data[:1024]:
+        raise SkipFile("not a PDF file")
     try:
         reader = PdfReader(io.BytesIO(data), strict=False)
         if reader.is_encrypted:

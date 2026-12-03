@@ -50,18 +50,20 @@ def build_commands() -> dict[str, str]:
 
 
 def _ensure_icon() -> str:
-    try:
-        sys.path.insert(0, os.path.join(PROJECT_DIR, "assets"))
-        from make_icon import ensure_icon  # type: ignore
-
-        return ensure_icon(ICON_PATH)
-    except Exception:
+    """Regenerate ``assets/icon.ico`` if it is missing (best effort: a missing
+    icon only makes the menu entry icon-less, it must not block install)."""
+    if os.path.isfile(ICON_PATH) and os.path.getsize(ICON_PATH) > 0:
         return ICON_PATH
-    finally:
-        try:
-            sys.path.remove(os.path.join(PROJECT_DIR, "assets"))
-        except ValueError:
-            pass
+    try:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "make_icon", os.path.join(PROJECT_DIR, "assets", "make_icon.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.ensure_icon(ICON_PATH)
+    except (OSError, ImportError, AttributeError):
+        return ICON_PATH
 
 
 def _notify_shell() -> None:

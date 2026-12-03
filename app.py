@@ -48,7 +48,7 @@ def parse_args(argv: list[str]) -> tuple[set[str], list[str]]:
         elif not literal and a.lower() in FLAGS:
             flags.add(a.lower())
         elif not literal and a.startswith("--"):
-            raise SystemExit(f"Unknown option: {a}\n\n{__doc__}")
+            raise ValueError(f"Unknown option: {a}")
         else:
             p = clean_arg(a)
             if p:
@@ -68,7 +68,8 @@ def run_cli(paths: list[str]) -> int:
     for m in missing:
         print(f"[ERROR  ] {m} — not found")
     if not files:
-        print("No files to clean." if not missing else "")
+        if not missing:
+            print("No files to clean.")
         return 1 if missing or not paths else 0
 
     from cleaner import clean_files
@@ -144,8 +145,7 @@ def run_gui(paths: list[str], server, interactive: bool) -> int:
     try:
         root.mainloop()
     finally:
-        if server is not None:
-            server.close()
+        server.close()  # stop accepting paths before the worker shuts down
         win.worker.close()
         win.worker.join(timeout=30)  # never abandon an in-flight atomic write
     return 0
@@ -177,8 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
         flags, paths = parse_args(argv)
-    except SystemExit as exc:
-        print(exc)
+    except ValueError as exc:
+        print(f"{exc}\n\n{__doc__}")
         return 2
 
     if flags & {"--help", "-h", "/?"}:

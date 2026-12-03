@@ -14,7 +14,8 @@ import os
 import re
 import shutil
 import struct
-import zlib
+import xml.etree.ElementTree as ET
+import zipfile
 from typing import Callable
 
 from .base import (
@@ -474,7 +475,7 @@ def strip_tiff_bytes(data: bytes) -> tuple[bytes, list[str]]:
             if r:
                 protected.append(r)
             e = ifd + 2 + 12 * i
-            tag, typ, cnt = struct.unpack(bo + "HHI", buf[e:e + 8])
+            tag = struct.unpack(bo + "H", buf[e:e + 2])[0]
             if tag in (273, 324):
                 # strip/tile offsets -> protect pixel data ranges
                 offs = _tiff_values(buf, bo, e)
@@ -685,7 +686,7 @@ def _iter_boxes(fh, start: int, end: int):
 
 def _neutralise_box(fh, pos: int, size: int, hlen: int) -> None:
     """Turn a box into a zero-filled 'free' box of identical size."""
-    fh.seek(pos + 4 if hlen == 8 else pos + 4)
+    fh.seek(pos + 4)  # the type field follows the 32-bit size for both header forms
     fh.write(b"free")
     fh.seek(pos + hlen)
     remaining = size - hlen
@@ -886,7 +887,6 @@ def clean_audio(path: str, options: CleanOptions) -> list[str]:
 # ==========================================================================
 
 _RE_CDATA = re.compile(rb"<!\[CDATA\[.*?\]\]>", re.S)
-_RE_COMMENT = re.compile(rb"<!--(?!\[if|<!\[endif).*?-->", re.S)
 _RE_ANY_COMMENT = re.compile(rb"<!--.*?-->", re.S)
 
 
@@ -912,15 +912,13 @@ def _decode_markup(data: bytes) -> bytes:
 
 
 def _xml_parses(data: bytes) -> bool:
-    import xml.etree.ElementTree as ET
     try:
         ET.fromstring(data)
         return True
-    except Exception:
+    except Exception:  # noqa: BLE001 - ParseError, unknown encodings, ... all mean "not parseable"
         return False
 
 
-_SVG_PREFIXES = (b"inkscape", b"sodipodi")
 _XML_EXTS = (".xml", ".xaml", ".rss", ".atom", ".plist", ".gpx", ".kml")
 _ATTR_VAL = rb'\s*=\s*(?:"[^"]*"|\'[^\']*\')'
 _RE_TAG = re.compile(rb"<(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
@@ -1158,11 +1156,10 @@ def clean_markup(path: str, options: CleanOptions) -> list[str]:
 # ==========================================================================
 
 _ZIP_NORM_DATE = (2000, 1, 1, 0, 0, 0)
+_ZIP_METHODS = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA}
 
 
 def clean_zip(path: str, options: CleanOptions) -> list[str]:
-    import zipfile
-
     size = os.path.getsize(path)
     if size < 22:
         raise SkipFile("not a valid ZIP file")
@@ -1179,6 +1176,10 @@ def clean_zip(path: str, options: CleanOptions) -> list[str]:
         infos = z.infolist()
         if any(i.flag_bits & 0x1 for i in infos):
             raise SkipFile("encrypted ZIP archive; left untouched")
+        if any(i.compress_type not in _ZIP_METHODS for i in infos):
+            raise SkipFile("ZIP uses an unsupported compression method; left untouched")
+        if len({i.filename for i in infos}) != len(infos):
+            raise SkipFile("ZIP contains duplicate entry names; left untouched")
         removed: list[str] = []
         if z.comment:
             removed.append("archive comment")

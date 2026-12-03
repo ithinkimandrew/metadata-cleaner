@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import queue
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -24,7 +25,6 @@ STATUS_TEXT = {
     "missing": "✖  Not found",
 }
 FINAL = {"cleaned", "skipped", "error", "cancelled", "missing"}
-FAILED = {"error", "missing"}
 
 
 def _describe(result) -> str:
@@ -146,7 +146,7 @@ class BatchWorker:
                         emit(("result", result))
                 elif args and args[-1] is not None and hasattr(args[-1], "status"):
                     emit(("result", args[-1]))
-            except Exception:
+            except Exception:  # a UI-feedback hiccup must never abort the batch
                 pass
 
         self._emit(("batch_start", files))
@@ -156,6 +156,10 @@ class BatchWorker:
 
 
 class ProgressWindow:
+    """Main window: header, progress bar, per-file list, detail line and a
+    bottom bar. All worker results arrive through ``self.events`` and are
+    applied on the Tk thread by :meth:`_pump`."""
+
     def __init__(self, root: tk.Tk, initial_paths=None, interactive: bool = False, server=None):
         self.root = root
         self.interactive = interactive
@@ -172,7 +176,6 @@ class ProgressWindow:
         self.counts = {k: 0 for k in STATUS_TEXT}
         self.batch_order: list[str] = []     # keys of the running batch (for "Cleaning…" hints)
         self.elapsed = 0.0
-        self.running = False
         self.closing = False
         self.close_deadline = 0.0
         self.countdown_job = None
@@ -352,13 +355,13 @@ class ProgressWindow:
             self._stop_countdown(blocked=True)
 
     def _schedule_refit(self) -> None:
-        if getattr(self, "_refit_job", None) is None:
+        if self._refit_job is None:
             self._refit_job = self.root.after(120, self._refit_rows)
 
     def _refit_rows(self) -> None:
         self._refit_job = None
         widths = (self.tree.column("name", "width"), self.tree.column("details", "width"))
-        if widths == getattr(self, "_fit_widths", None):
+        if widths == self._fit_widths:
             return
         self._fit_widths = widths
         for k in self.rows:
@@ -401,7 +404,6 @@ class ProgressWindow:
             return
         self._stop_countdown(blocked=False)
         self.worker.add(paths)
-        self.running = True
         self.dirty = True
 
     def bring_to_front(self) -> None:
@@ -439,13 +441,15 @@ class ProgressWindow:
                 self._retheme()
             self.dirty = True
 
-        SettingsWindow(self.root, on_saved=saved)
+        dlg = SettingsWindow(self.root, on_saved=saved)
+        dlg.win.bind("<Destroy>", lambda e: setattr(self, "dirty", True) if e.widget is dlg.win else None, add="+")
 
     def cancel(self) -> None:
         if self.worker.is_busy():
+            self.autoclose_blocked = True  # the user wants to see what was cancelled
             self.worker.cancel()
-            self.subtitle.configure(text="Cancelling…")
             self.btn_cancel.state(["disabled"])
+            self.dirty = True
 
     # ============================================================ event pump
     def _pump(self) -> None:
@@ -477,7 +481,6 @@ class ProgressWindow:
         elif kind == "missing":
             self._set_row(ev[1], "missing", "File or folder not found")
         elif kind == "batch_start":
-            self.running = True
             self.batch_order = [path_key(p) for p in ev[1]]
             self._hint_cleaning()
         elif kind == "started":
@@ -572,7 +575,7 @@ class ProgressWindow:
         busy = self.worker.is_busy()
         c = self.counts
         failed = c["error"] + c["missing"]
-        if self.closing:
+        if self.closing or (busy and self.worker.cancel_event.is_set()):
             sub = "Cancelling…"
         elif busy:
             sub = f"Cleaning {total} file{'s' if total != 1 else ''}…" if total else "Collecting files…"
@@ -603,14 +606,7 @@ class ProgressWindow:
             self.btn_cancel.grid_remove()
 
         if self.interactive and not busy:
-            try:
-                import context_menu
-
-                ok = context_menu.is_context_menu_installed()
-            except Exception:
-                ok = False
-            self._set_bar_msg("Right-click menu: installed ✓" if ok
-                              else "Right-click menu: not installed — set up…", "link")
+            self._set_bar_msg(self._menu_status_text(), "link")
         elif self.countdown_job is None and self.bar_msg_kind == "link":
             self._set_bar_msg("")
 
@@ -624,6 +620,21 @@ class ProgressWindow:
         if failed and not busy and not self.tree.selection():
             self._set_detail(f"{failed} file{'s' if failed != 1 else ''} could not be cleaned — "
                              "select a row for details, double-click to show it in Explorer.")
+
+    @staticmethod
+    def _menu_status_text() -> str:
+        try:
+            import context_menu
+
+            installed = context_menu.is_context_menu_installed()
+            current = installed and context_menu.is_context_menu_current()
+        except OSError:
+            installed = current = False
+        if current:
+            return "Right-click menu: installed ✓"
+        if installed:
+            return "Right-click menu: points to another copy — repair…"
+        return "Right-click menu: not installed — set up…"
 
     def _animate(self) -> None:
         total, finished = self._totals()
@@ -642,7 +653,7 @@ class ProgressWindow:
         k = self.iid_key.get(sel[0])
         if k is not None:
             path, detail = self.info[k]
-            self._set_detail(f"{path}    {('— ' + detail) if detail else ''}")
+            self._set_detail(f"{path}  —  {detail}" if detail else path)
 
     def _on_double_click(self, e) -> None:
         k = self.iid_key.get(self.tree.identify_row(e.y))
@@ -659,7 +670,6 @@ class ProgressWindow:
     def _check_idle(self) -> None:
         if self.worker.is_busy():
             return
-        self.running = False
         self.dirty = True
         total, finished = self._totals()
         failed = self.counts["error"] + self.counts["missing"]
@@ -695,10 +705,8 @@ class ProgressWindow:
     # ================================================================ close
     def _show_fatal(self, tb: str) -> None:
         try:
-            import sys
-
             sys.stderr.write(tb)
-        except Exception:
+        except (OSError, ValueError):
             pass
         if not self.fatal_shown:
             self.fatal_shown = True
